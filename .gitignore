@@ -1,0 +1,23 @@
+# Binaires Oracle et patchs : jamais dans le dépôt
+*.zip
+*.rpm
+*.iso
+p*_*.zip
+
+# Machines virtuelles
+.vagrant/
+*.vdi
+*.vmdk
+*.box
+
+# Données et sauvegardes
+*.dbf
+*.dmp
+*.bkp
+*.arc
+*.log
+
+# Secrets
+*.env
+*password*
+wallet/
