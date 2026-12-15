@@ -27,13 +27,21 @@ lancer `sudo systemctl enable --now virtqemud.socket virtnetworkd.socket virtsto
 ```bash
 virsh net-list --all                # le réseau "default" (192.168.122.0/24, NAT) doit exister
 virsh net-start default 2>/dev/null; virsh net-autostart default
-
-virsh pool-list --all               # s'il n'y a pas de pool "default" :
-virsh pool-define-as default dir --target /var/lib/libvirt/images
-virsh pool-build default; virsh pool-start default; virsh pool-autostart default
-df -h /var/lib/libvirt/images       # prévoir 300 Go et plus pour tout le lab
 ```
-Si `/var` est trop petit, définir le pool sur une autre partition (par exemple `--target /data/vm`).
+Le pool de stockage va sur `/home` (815 Go) et non sur `/var` (partition `/` de 70 Go, trop petite),
+en dehors du dossier personnel, où QEMU n'a pas accès. Le contexte SELinux `virt_image_t` est obligatoire.
+```bash
+sudo mkdir -p /home/libvirt/images /home/libvirt/iso
+sudo dnf install -y policycoreutils-python-utils
+sudo semanage fcontext -a -t virt_image_t "/home/libvirt(/.*)?"
+sudo restorecon -Rv /home/libvirt
+
+virsh pool-list --all               # si un pool "default" existe déjà sur /var : le supprimer
+virsh pool-destroy default; virsh pool-undefine default
+virsh pool-define-as default dir --target /home/libvirt/images
+virsh pool-build default; virsh pool-start default; virsh pool-autostart default
+virsh pool-info default
+```
 
 ### Clé SSH (accès root aux VM sans mot de passe)
 ```bash
@@ -46,8 +54,9 @@ Si `/var` est trop petit, définir le pool sur une autre partition (par exemple 
 - Avec le compte Oracle, page de téléchargement Oracle Database 19c (Linux x86-64) : `LINUX.X64_193000_db_home.zip` (environ 3 Go).
 
 ```bash
-mkdir -p ~/lab/iso ~/lab/software
-mv ~/Téléchargements/OracleLinux-R8-U10-x86_64-dvd.iso ~/lab/iso/
+mkdir -p ~/lab/software
+sudo mv ~/Téléchargements/OracleLinux-R8-U10-x86_64-dvd.iso /home/libvirt/iso/
+sudo restorecon -v /home/libvirt/iso/*
 mv ~/Téléchargements/LINUX.X64_193000_db_home.zip ~/lab/software/
 ```
 
@@ -58,6 +67,7 @@ personnalise le kickstart [kvm/ol8-db.ks.tmpl](../kvm/ol8-db.ks.tmpl) avec votre
 
 ```bash
 cd ~/oradev/lab/kvm
+export OL8_ISO=/home/libvirt/iso/OracleLinux-R8-U10-x86_64-dvd.iso
 ./create-vm.sh db19 10 8192 4 120   # nom, IP 192.168.122.10, 8 Go RAM, 4 vCPU, 120 Go
 ```
 L'installation dure 5 à 10 minutes. Pour la suivre : `virsh console db19` (sortie : `Ctrl+]`).
