@@ -1,0 +1,38 @@
+# Kickstart Oracle Linux 8 pour une VM base de données du lab
+# Modèle : create-vm.sh remplace @HOSTNAME@ et @SSH_PUBKEY@ avant l'installation.
+cdrom
+text
+lang fr_FR.UTF-8
+keyboard fr
+timezone Europe/Paris --utc
+network --bootproto=dhcp --device=link --activate --hostname=@HOSTNAME@.lab
+firewall --enabled --service=ssh --port=1521:tcp
+selinux --enforcing
+firstboot --disabled
+skipx
+
+# Pas de mot de passe root : accès par clé SSH uniquement
+rootpw --lock
+sshkey --username=root "@SSH_PUBKEY@"
+
+# Disque unique vda (120 Go, alloué à la demande en qcow2)
+zerombr
+clearpart --all --initlabel --drives=vda
+bootloader --location=mbr --boot-drive=vda
+part /boot --fstype=xfs --size=1024
+part pv.01 --size=1 --grow
+volgroup vg_sys pv.01
+logvol /     --vgname=vg_sys --name=lv_root --fstype=xfs --size=30720
+logvol swap  --vgname=vg_sys --name=lv_swap --size=8192
+logvol /u01  --vgname=vg_sys --name=lv_u01  --fstype=xfs --size=25600
+logvol /u02  --vgname=vg_sys --name=lv_u02  --fstype=xfs --size=1 --grow
+
+%packages
+@^minimal-environment
+unzip
+tar
+chrony
+bash-completion
+%end
+
+reboot

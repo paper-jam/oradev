@@ -5,10 +5,8 @@
 p*_*.zip
 
 # Machines virtuelles
-.vagrant/
-*.vdi
-*.vmdk
-*.box
+*.qcow2
+*.img
 
 # Données et sauvegardes
 *.dbf
