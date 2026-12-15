@@ -1,6 +1,6 @@
 # Lab d'administration Oracle Database
 
-Lab personnel d'administration Oracle construit sur poste Linux (Oracle Linux 9, 64 Go RAM, VirtualBox + Vagrant).
+Lab personnel d'administration Oracle construit sur poste Linux (Oracle Linux 9, 64 Go RAM, KVM/libvirt).
 Objectif : démontrer de façon reproductible les compétences attendues d'un DBA Oracle de production :
 sauvegarde et restauration RMAN, Data Guard, RAC/ASM, patching, et gestion de crise PRA.
 
@@ -47,7 +47,7 @@ Chaque scénario suit le [modèle de runbook](templates/runbook.md) : contexte, 
 ## Arborescence
 
 ```
-lab/            construction du lab (Vagrant, ressources, réseau)
+lab/            construction du lab (KVM, kickstart, réseau)
 01-rman/        sauvegarde et restauration
 02-dataguard/   standby physique, broker, bascules
 03-rac/         Grid Infrastructure, ASM, RAC

@@ -1,101 +1,133 @@
-# Installation du lab : hôte OL9 et première base 19c
+# Installation du lab : hôte OL9 sous KVM et première base 19c
 
-Objectif : une base Oracle 19c (CDB `cdb1`, PDB `pdb1`) dans une VM Oracle Linux 8, construite automatiquement avec Vagrant.
+Objectif : une base Oracle 19c (CDB `cdb1`, PDB `pdb1`) dans une VM Oracle Linux 8 `db19`,
+créée sous KVM avec `virt-install` et un kickstart, puis installée en mode silencieux.
 Durée estimée : 2 à 3 heures, dont une bonne partie en téléchargements.
 
 ## 1. Préparer l'hôte (Oracle Linux 9)
 
-### Paquets nécessaires à la compilation des modules VirtualBox
+### Vérifier la virtualisation matérielle
 ```bash
-sudo dnf install -y gcc make perl bzip2 elfutils-libelf-devel \
-     kernel-uek-devel-$(uname -r) git unzip
-```
-Si l'hôte tourne sur le noyau Red Hat compatible et non sur UEK, remplacer `kernel-uek-devel` par `kernel-devel`.
-`uname -r` contient `uek` quand c'est un noyau UEK.
-
-### VirtualBox
-```bash
-sudo dnf config-manager --add-repo https://download.virtualbox.org/virtualbox/rpm/el/virtualbox.repo
-sudo rpm --import https://www.virtualbox.org/download/oracle_vbox_2016.asc
-dnf search VirtualBox            # repérer la dernière version 7.x proposée
-sudo dnf install -y VirtualBox-7.2   # adapter au numéro affiché
-sudo /sbin/vboxconfig             # compile et charge les modules noyau
-sudo usermod -aG vboxusers $USER  # puis se déconnecter / reconnecter
+grep -cE 'vmx|svm' /proc/cpuinfo   # doit être > 0, sinon activer VT-x / AMD-V dans le BIOS
 ```
 
-Si une VM refuse de démarrer avec `VERR_VMX_IN_VMX_ROOT_MODE`, c'est KVM qui occupe la virtualisation :
+### Installer KVM et libvirt
 ```bash
-sudo modprobe -r kvm_intel kvm    # kvm_amd sur processeur AMD
+sudo dnf install -y qemu-kvm libvirt virt-install virt-manager libguestfs-tools git
+sudo systemctl enable --now libvirtd
+sudo usermod -aG libvirt $USER      # puis se déconnecter / reconnecter
+echo 'export LIBVIRT_DEFAULT_URI=qemu:///system' >> ~/.bashrc
+source ~/.bashrc
+virt-host-validate qemu             # tous les tests doivent être PASS (WARN acceptables)
+```
+Sur OL9, libvirt peut être découpé en démons modulaires (`virtqemud`…). Si `virsh list` ne répond pas,
+lancer `sudo systemctl enable --now virtqemud.socket virtnetworkd.socket virtstoraged.socket`.
+
+### Réseau et stockage par défaut
+```bash
+virsh net-list --all                # le réseau "default" (192.168.122.0/24, NAT) doit exister
+virsh net-start default 2>/dev/null; virsh net-autostart default
+
+virsh pool-list --all               # s'il n'y a pas de pool "default" :
+virsh pool-define-as default dir --target /var/lib/libvirt/images
+virsh pool-build default; virsh pool-start default; virsh pool-autostart default
+df -h /var/lib/libvirt/images       # prévoir 300 Go et plus pour tout le lab
+```
+Si `/var` est trop petit, définir le pool sur une autre partition (par exemple `--target /data/vm`).
+
+### Clé SSH (accès root aux VM sans mot de passe)
+```bash
+[ -f ~/.ssh/id_ed25519 ] || ssh-keygen -t ed25519
 ```
 
-### Vagrant
-```bash
-sudo dnf config-manager --add-repo https://rpm.releases.hashicorp.com/RHEL/hashicorp.repo
-sudo dnf install -y vagrant
-vagrant --version
-```
+## 2. Télécharger les binaires
 
-### Vérification
-```bash
-VBoxManage --version
-vagrant --version
-```
-
-## 2. Récupérer les recettes Vagrant
+- ISO Oracle Linux 8.10 : `OracleLinux-R8-U10-x86_64-dvd.iso` depuis yum.oracle.com (Oracle Linux ISOs).
+- Avec le compte Oracle, page de téléchargement Oracle Database 19c (Linux x86-64) : `LINUX.X64_193000_db_home.zip` (environ 3 Go).
 
 ```bash
-mkdir -p ~/lab && cd ~/lab
-git clone https://github.com/oraclebase/vagrant.git
-```
-Les recettes utilisées dans ce lab :
-
-| Besoin | Dossier |
-|---|---|
-| Instance unique 19c | `vagrant/database/ol8_19` |
-| Data Guard 19c | `vagrant/dataguard/ol8_19` |
-| RAC 19c | `vagrant/rac/ol8_19` |
-| 26ai Free (préparation 1Z0-182) | `vagrant/database/ol8_26_free` ou `ol9_26_free` |
-
-## 3. Télécharger les binaires Oracle
-
-Avec le compte Oracle, depuis la page de téléchargement Oracle Database 19c (Linux x86-64) :
-- `LINUX.X64_193000_db_home.zip` (environ 3 Go)
-- plus tard pour le RAC : `LINUX.X64_193000_grid_home.zip`
-
-Les déposer dans le dossier `software/` de la recette :
-```bash
-cp ~/Téléchargements/LINUX.X64_193000_db_home.zip ~/lab/vagrant/database/ol8_19/software/
+mkdir -p ~/lab/iso ~/lab/software
+mv ~/Téléchargements/OracleLinux-R8-U10-x86_64-dvd.iso ~/lab/iso/
+mv ~/Téléchargements/LINUX.X64_193000_db_home.zip ~/lab/software/
 ```
 
-## 4. Adapter la configuration
+## 3. Créer la VM
 
-Sans contrat My Oracle Support, pas de Release Update : on installe la 19.3 de base, ce qui fonctionne sous OL8.
-On désactive aussi APEX et ORDS, inutiles ici.
-
-Dans `~/lab/vagrant/database/ol8_19/config/install.env` :
-```bash
-export PATCH_DB="false"
-export INSTALL_APEX="false"
-export INSTALL_ORDS="false"
-```
-
-Dans `config/vagrant.yml`, passer la mémoire de 4 à 8 Go (on a de la marge avec 64 Go) :
-```yaml
-mem_size: 8192
-```
-
-## 5. Construire la VM
+Le script [kvm/create-vm.sh](../kvm/create-vm.sh) réserve l'IP dans le réseau `default`, ajoute le nom DNS,
+personnalise le kickstart [kvm/ol8-db.ks.tmpl](../kvm/ol8-db.ks.tmpl) avec votre clé publique et lance `virt-install`.
 
 ```bash
-cd ~/lab/vagrant/database/ol8_19
-vagrant up          # 30 à 60 minutes la première fois (téléchargement de la box OL8)
+cd ~/oradev/lab/kvm
+./create-vm.sh db19 10 8192 4 120   # nom, IP 192.168.122.10, 8 Go RAM, 4 vCPU, 120 Go
+```
+L'installation dure 5 à 10 minutes. Pour la suivre : `virsh console db19` (sortie : `Ctrl+]`).
+Le kickstart crée `/u01` (binaires, 25 Go) et `/u02` (données et FRA, le reste), ouvre le port 1521
+et verrouille le mot de passe root (accès par clé SSH uniquement).
+
+Si `virt-install` refuse `--os-variant ol8.0`, lister les variantes connues avec
+`osinfo-query os | grep -i oracle` et relancer avec `OS_VARIANT=<variante> ./create-vm.sh ...`.
+
+Ajouter le nom côté hôte pour se connecter par nom :
+```bash
+echo "192.168.122.10 db19 db19.lab" | sudo tee -a /etc/hosts
+ssh root@db19
+```
+
+## 4. Préparer l'OS invité (en root dans la VM)
+
+```bash
+dnf install -y oracle-database-preinstall-19c   # utilisateur oracle, groupes, sysctl, limits
+dnf update -y && reboot
+```
+Après le redémarrage :
+```bash
+mkdir -p /u01/app/oracle /u01/app/oraInventory /u01/software /u02/oradata /u02/fra
+chown -R oracle:oinstall /u01 /u02
+chmod -R 775 /u01 /u02
+passwd oracle
+```
+
+Depuis l'hôte, copier le zip et le script d'installation :
+```bash
+scp ~/lab/software/LINUX.X64_193000_db_home.zip ~/oradev/lab/kvm/install-db19c.sh root@db19:/u01/software/
+ssh root@db19 'chown oracle:oinstall /u01/software/*'
+```
+
+Variables d'environnement d'oracle (`/home/oracle/.bash_profile`) :
+```bash
+cat >> /home/oracle/.bash_profile <<'PROFILE'
+export ORACLE_BASE=/u01/app/oracle
+export ORACLE_HOME=$ORACLE_BASE/product/19.0.0/dbhome_1
+export ORACLE_SID=cdb1
+export PATH=$ORACLE_HOME/bin:$PATH
+export CV_ASSUME_DISTID=OEL7.8
+PROFILE
+```
+
+## 5. Installer le logiciel et créer la base
+
+La 19.3 de base ne connaît pas OL8 : la variable `CV_ASSUME_DISTID=OEL7.8` contourne le contrôle de l'installeur.
+Le script s'exécute en deux passes, avec les scripts root entre les deux.
+
+```bash
+su - oracle
+read -rs ORA_PWD && export ORA_PWD   # mot de passe SYS/SYSTEM/PDBADMIN, saisi sans écho
+/u01/software/install-db19c.sh       # passe 1 : logiciel (10 à 15 min)
+exit
+```
+```bash
+/u01/app/oraInventory/orainstRoot.sh
+/u01/app/oracle/product/19.0.0/dbhome_1/root.sh
+```
+```bash
+su - oracle
+read -rs ORA_PWD && export ORA_PWD
+/u01/software/install-db19c.sh       # passe 2 : listener + DBCA (20 à 30 min)
 ```
 
 ## 6. Se connecter et vérifier
 
 ```bash
-vagrant ssh
-sudo su - oracle
 sqlplus / as sysdba
 ```
 ```sql
@@ -105,27 +137,37 @@ select banner_full from v$version;
 ```
 Résultat attendu : `CDB1`, `READ WRITE`, `PDB1` ouverte, version 19.3.
 
-Pour RMAN, la base doit être en mode ARCHIVELOG. Si `log_mode` vaut `NOARCHIVELOG` :
+Pour que `pdb1` s'ouvre à chaque démarrage :
+```sql
+alter pluggable database pdb1 save state;
+```
+
+Pour RMAN, la base doit être en mode ARCHIVELOG (les archives iront dans la FRA `/u02/fra`) :
 ```sql
 shutdown immediate
 startup mount
 alter database archivelog;
 alter database open;
-alter pluggable database all open;
 archive log list
 ```
 
-## 7. Commandes Vagrant utiles
+## 7. Commandes virsh utiles
 
 | Commande | Effet |
 |---|---|
-| `vagrant halt` | arrête la VM |
-| `vagrant up` | redémarre la VM (sans réinstaller) |
-| `vagrant snapshot save avant-rman` | prend un instantané, très utile avant un scénario destructif |
-| `vagrant snapshot restore avant-rman` | revient à l'instantané |
-| `vagrant destroy` | supprime la VM |
+| `virsh list --all` | liste les VM et leur état |
+| `virsh start db19` / `virsh shutdown db19` | démarre / arrête proprement la VM |
+| `virsh console db19` | console série (sortie : `Ctrl+]`) |
+| `virsh snapshot-create-as db19 avant-rman "base en ARCHIVELOG"` | prend un instantané |
+| `virsh snapshot-list db19` | liste les instantanés |
+| `virsh snapshot-revert db19 avant-rman` | revient à l'instantané |
+| `virsh autostart db19` | démarre la VM avec l'hôte |
+| `virsh undefine db19 --remove-all-storage --snapshots-metadata` | supprime la VM et son disque |
 
-Prendre un instantané dès que la base est en ARCHIVELOG : c'est le point de départ de tous les scénarios RMAN.
+Prendre un instantané dès que la base est en ARCHIVELOG, base arrêtée (`shutdown immediate` puis `virsh shutdown db19`) :
+c'est le point de départ de tous les scénarios RMAN.
+Les instantanés internes fonctionnent sur disque qcow2 avec un firmware BIOS ; si `virsh` refuse à cause d'UEFI,
+utiliser `--disk-only` (instantané externe).
 
 ## Journal
 
