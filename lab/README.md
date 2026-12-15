@@ -14,7 +14,7 @@ servent directement en infrastructure.
 - Installation automatisée par `virt-install` + kickstart : voir [kvm/](kvm/).
 
 ## Binaires (non versionnés)
-Téléchargés depuis oracle.com avec un compte Oracle, rangés hors du dépôt (par exemple `~/lab/iso` et `~/lab/software`) :
+Téléchargés depuis oracle.com avec un compte Oracle, rangés hors du dépôt (ISO dans `/home/libvirt/iso`, zips dans `~/lab/software`) :
 - ISO Oracle Linux 8.10 (`OracleLinux-R8-U10-x86_64-dvd.iso`, sur yum.oracle.com)
 - `LINUX.X64_193000_db_home.zip`
 - `LINUX.X64_193000_grid_home.zip` (pour Oracle Restart et le RAC)
